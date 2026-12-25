@@ -182,6 +182,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
                             IsPlayed = isPlayed,
                             OrderBy = new[] { (ItemSortBy.DateCreated, SortOrder.Descending) },
                             Limit = c_batchSize,
+                            EnableTotalRecordCount = false,
                             ExcludeItemIds = rawItems.Select(i => i.Id).ToArray(),
                             IsMissing = false,
                             Recursive = true,
@@ -243,6 +244,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
                         IsPlayed = isPlayed,
                         OrderBy = new[] { (ItemSortBy.DateCreated, SortOrder.Descending) },
                         Limit = c_resultLimit,
+                        EnableTotalRecordCount = false,
                         IsMissing = false,
                         Recursive = true,
                         ParentId = folder.Id
