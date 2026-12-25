@@ -1,0 +1,19 @@
+name: CosmicFin development build
+on:
+  push:
+    branches:
+      - cosmicfin/hss01-query-optimization
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Compile plugin against Jellyfin 12.4.0
+        run: dotnet build src/Jellyfin.Plugin.HomeScreenSections/Jellyfin.Plugin.HomeScreenSections.csproj --configuration Release -p:JellyfinVersion=12.4.0 -p:Version=3.0.4.0
