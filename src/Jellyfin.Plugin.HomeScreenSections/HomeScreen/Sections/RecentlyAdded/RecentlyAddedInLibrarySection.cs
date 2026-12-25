@@ -168,6 +168,8 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
                 if (groupEpisodes)
                 {
                     List<BaseItem> rawItems = new List<BaseItem>();
+                    HashSet<Guid> candidateSeries = new HashSet<Guid>();
+                    int nonEpisodeCount = 0;
                     bool finishedLibrary = false;
 
                     while (!finishedLibrary)
@@ -188,15 +190,35 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
 
                         rawItems.AddRange(items);
 
-                        List<RecentItem> collapsed = CollapseEpisodes(rawItems, user, dtoOptions);
-
-                        if (collapsed.Count >= c_resultLimit)
+                        // Each eligible series contributes at most one collapsed item.
+                        // Until this upper bound reaches the result limit, collapsing the
+                        // entire accumulated list cannot satisfy the early-exit condition.
+                        foreach (BaseItem itemInBatch in items)
                         {
-                            return collapsed
-                                .OrderByDescending(y => y.SortDate)
-                                .Take(c_resultLimit)
-                                .Select(y => y.Item)
-                                .ToArray();
+                            if (itemInBatch is Episode episode)
+                            {
+                                if (episode.SeriesId != Guid.Empty && episode.SeasonId != Guid.Empty)
+                                {
+                                    candidateSeries.Add(episode.SeriesId);
+                                }
+                            }
+                            else
+                            {
+                                nonEpisodeCount++;
+                            }
+                        }
+
+                        if (candidateSeries.Count + nonEpisodeCount >= c_resultLimit)
+                        {
+                            List<RecentItem> collapsed = CollapseEpisodes(rawItems, user, dtoOptions);
+                            if (collapsed.Count >= c_resultLimit)
+                            {
+                                return collapsed
+                                    .OrderByDescending(y => y.SortDate)
+                                    .Take(c_resultLimit)
+                                    .Select(y => y.Item)
+                                    .ToArray();
+                            }
                         }
 
                         if (items.Count < c_batchSize)
