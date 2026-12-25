@@ -69,30 +69,83 @@
         }));
     }
 
-    function getHomeScreenSectionFetchFn(serverId, sectionInfo, serverConnections, _userSettings) {
-        return function() {
-            var __userSettings = _userSettings;
-            
-            //var _apiClient = serverConnections.getApiClient(serverId);
-            var queryParams = {
-                UserId: apiClient.getCurrentUserId(),
-                AdditionalData: sectionInfo.AdditionalData,
-                Language: localStorage.getItem(apiClient.getCurrentUserId() + '-language')
-            };
-            
-            if (sectionInfo.Section === 'NextUp') {
-                var cutoffDate = new Date();
-                cutoffDate.setDate(cutoffDate.getDate() - _userSettings.maxDaysForNextUp());
-                
-                queryParams.NextUpDateCutoff = cutoffDate.toISOString();
-                queryParams.EnableRewatching = _userSettings.enableRewatchingInNextUp();
+    // Limit competing section requests within a single Home loading session.
+    // No response caching: every request still uses the current authenticated API client.
+    function createSectionRequestQueue(limit) {
+        var active = 0;
+        var pending = [];
+
+        function checkCurrent(isCurrent) {
+            if (!isCurrent()) {
+                var error = new Error("Home section request belongs to an inactive page or user");
+                error.name = "AbortError";
+                throw error;
             }
-            
-            var getUrl = apiClient.getUrl("HomeScreen/Section/" + sectionInfo.Section, queryParams);
-            return apiClient.getJSON(getUrl);
         }
+
+        function drain() {
+            while (active < limit && pending.length > 0) {
+                start(pending.shift());
+            }
+        }
+
+        function start(entry) {
+            active++;
+            Promise.resolve().then(function () {
+                checkCurrent(entry.isCurrent);
+                return entry.task();
+            }).then(function (result) {
+                checkCurrent(entry.isCurrent);
+                return result;
+            }).then(function (result) {
+                active--;
+                entry.resolve(result);
+                drain();
+            }, function (error) {
+                active--;
+                entry.reject(error);
+                drain();
+            });
+        }
+
+        return function enqueue(task, isCurrent) {
+            return new Promise(function (resolve, reject) {
+                pending.push({ task: task, isCurrent: isCurrent, resolve: resolve, reject: reject });
+                drain();
+            });
+        };
     }
-    
+
+    function getHomeScreenSectionFetchFn(serverId, sectionInfo, serverConnections, _userSettings) {
+        var pageMeta = window.HssPageMeta;
+        var ownerId = apiClient.getCurrentUserId();
+
+        function isCurrent() {
+            return window.HssPageMeta === pageMeta &&
+                apiClient.getCurrentUserId() === ownerId &&
+                apiClient.serverId() === serverId && isHomePage();
+        }
+        return function () {
+            return pageMeta.SectionRequestQueue(function () {
+                var queryParams = {
+                    UserId: ownerId,
+                    AdditionalData: sectionInfo.AdditionalData,
+                    Language: localStorage.getItem(ownerId + '-language')
+                };
+
+                if (sectionInfo.Section === 'NextUp') {
+                    var cutoffDate = new Date();
+                    cutoffDate.setDate(cutoffDate.getDate() - _userSettings.maxDaysForNextUp());
+                    queryParams.NextUpDateCutoff = cutoffDate.toISOString();
+                    queryParams.EnableRewatching = _userSettings.enableRewatchingInNextUp();
+                }
+
+                var getUrl = apiClient.getUrl("HomeScreen/Section/" + sectionInfo.Section, queryParams);
+                return apiClient.getJSON(getUrl);
+            }, isCurrent);
+        };
+    }
+
     function getHomeScreenSectionItemsHtmlFn(useEpisodeImages, enableOverflow, sectionKey, cardBuilder, getShapeFn, imageHelper, appRouter, additionalSettings) {
         if (sectionKey === "DiscoverMovies" || sectionKey === "DiscoverTV" || sectionKey === "Discover") {
             return createDiscoverCards;
@@ -440,7 +493,8 @@
                 LastScrollHeight: 0,
                 ScrollThreshold: 10,
                 PageHash: uuidv4(),
-                ScrollHandler: null
+                ScrollHandler: null,
+                SectionRequestQueue: createSectionRequestQueue(4)
             };
             
             // Setup the scrolly event

@@ -89,3 +89,47 @@ const old=run(bulk,new Set(),false),optimized=run(bulk,new Set(),true);
 assert.deepEqual(old.out,optimized.out);assert.equal(old.batches,optimized.batches);
 assert.equal(old.passes,102);assert.equal(optimized.passes,1);
 console.log('PASS: 301 grouping-model cases; single-series example 102 to 1 collapse passes, database batches unchanged.');
+
+// Execute the actual extracted request queue, not a reimplementation.
+const queueStart = load.indexOf('    function createSectionRequestQueue(');
+const queueEnd = load.indexOf('    function getHomeScreenSectionFetchFn(', queueStart);
+assert.ok(queueStart >= 0 && queueEnd > queueStart);
+const createQueue = vm.runInNewContext(load.slice(queueStart, queueEnd) + '\ncreateSectionRequestQueue;');
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const queue = createQueue(4);
+let active = 0, maxActive = 0;
+const started = [], release = [];
+const jobs = Array.from({length:10},(_,i)=>queue(()=>new Promise(resolve=>{
+  active++;maxActive=Math.max(maxActive,active);started.push(i);
+  release[i]=()=>{active--;resolve(i)};
+}),()=>true));
+await tick();
+assert.equal(started.length,4);
+assert.equal(maxActive,4);
+for(let i=0;i<10;i++){assert.equal(started[i],i);release[i]();await tick()}
+assert.deepEqual(await Promise.all(jobs),Array.from({length:10},(_,i)=>i));
+assert.equal(maxActive,4);
+assert.equal(active,0);
+
+const single = createQueue(1);
+let unblock;
+const blocker=single(()=>new Promise(resolve=>{unblock=resolve}),()=>true);
+let staleStarted=false;
+let current=true;
+const stale=single(()=>{staleStarted=true;return 'unexpected'},()=>current);
+const staleCheck=assert.rejects(stale,{name:'AbortError'});
+current=false;
+await tick();unblock('done');
+assert.equal(await blocker,'done');
+await staleCheck;
+assert.equal(staleStarted,false);
+
+let finish;
+let ownerCurrent=true;
+const old=single(()=>new Promise(resolve=>{finish=resolve}),()=>ownerCurrent);
+const oldCheck=assert.rejects(old,{name:'AbortError'});
+await tick();ownerCurrent=false;finish('old response');await oldCheck;
+await assert.rejects(single(()=>{throw Error('sync failure')},()=>true),/sync failure/);
+await assert.rejects(single(()=>Promise.reject(Error('async failure')),()=>true),/async failure/);
+assert.equal(await single(()=>42,()=>true),42);
+console.log('PASS: request queue caps concurrency at four, preserves FIFO start order, rejects stale queued/in-flight results, and recovers after failures.');
