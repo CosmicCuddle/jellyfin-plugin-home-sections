@@ -126,8 +126,8 @@ assert.equal(staleStarted,false);
 
 let finish;
 let ownerCurrent=true;
-const old=single(()=>new Promise(resolve=>{finish=resolve}),()=>ownerCurrent);
-const oldCheck=assert.rejects(old,{name:'AbortError'});
+const staleInFlight=single(()=>new Promise(resolve=>{finish=resolve}),()=>ownerCurrent);
+const oldCheck=assert.rejects(staleInFlight,{name:'AbortError'});
 await tick();ownerCurrent=false;finish('old response');await oldCheck;
 await assert.rejects(single(()=>{throw Error('sync failure')},()=>true),/sync failure/);
 await assert.rejects(single(()=>Promise.reject(Error('async failure')),()=>true),/async failure/);
