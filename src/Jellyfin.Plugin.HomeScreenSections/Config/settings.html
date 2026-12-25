@@ -32,6 +32,10 @@
 
                 var uiLanguage = document.documentElement.lang || navigator.language || 'en';
                 var pageTranslations = {};
+                var settingsReady = false;
+                var allowOverride = false;
+                var saveButton = document.querySelector('.configForm .btnSave');
+                saveButton.disabled = true;
 
                 // Translate static page elements
                 ApiClient.fetch({
@@ -61,20 +65,18 @@
                         accept: 'application/json'
                     }
                 }).then(function (hssMeta) {
-                    ApiClient.getDisplayPreferences('usersettings', ApiClient.getCurrentUserId(), 'emby').then(function (userSettings) {
-                        document.querySelector('#modularHomeEnabled').checked = userSettings.CustomPrefs['useModularHome'] === 'true';
-                    });
+                    allowOverride = hssMeta.AllowUserOverride === true;
+                    return ApiClient.getDisplayPreferences('usersettings', ApiClient.getCurrentUserId(), 'emby').then(function (userSettings) {
+                        var preference = userSettings.CustomPrefs && userSettings.CustomPrefs.useModularHome;
+                        document.querySelector('#modularHomeEnabled').checked = allowOverride && (preference === 'true' || preference === 'false')
+                            ? preference === 'true' : !!hssMeta.Enabled;
 
-                    if (!document.querySelector('#modularHomeEnabled').checked) {
-                        document.querySelector('#modularHomeEnabled').checked = hssMeta.Enabled;
-                    }
-
-                    if (hssMeta.AllowUserOverride !== true) {
+                    if (!allowOverride) {
                         document.querySelector('#modularHomeEnabled').disabled = true;
                         document.querySelector('#modularHomeEnabled').parentElement.style.opacity = "0.5";
                     }
 
-                    ApiClient.fetch({
+                    return ApiClient.fetch({
                         url: ApiClient.getUrl('ModularHomeViews/UserSettings?userId=' + ApiClient.getCurrentUserId()),
                         type: 'GET',
                         dataType: 'json',
@@ -82,7 +84,7 @@
                             accept: 'application/json'
                         }
                     }).then(function (settings) {
-                        ApiClient.fetch({
+                        return ApiClient.fetch({
                             url: ApiClient.getUrl('ModularHomeViews/Sections') + '?language=' + encodeURIComponent(uiLanguage),
                             type: 'GET',
                             dataType: 'json',
@@ -121,20 +123,27 @@
                                 let elem = document.querySelector('#enabledSections');
                                 elem.innerHTML = html;
                             }
+                            settingsReady = true;
+                            saveButton.disabled = false;
                         });
                     });
+                    });
+                }).catch(function (error) {
+                    console.error('Failed to load Modular Home settings:', error);
+                    Dashboard.alert('Could not load Modular Home settings. Refresh before saving.');
                 });
 
                 document.querySelector('.configForm')
                     .addEventListener('submit', function (e) {
-                        ApiClient.getDisplayPreferences('usersettings', ApiClient.getCurrentUserId(), 'emby').then(function (userSettings) {
-                            userSettings.CustomPrefs['useModularHome'] = document.querySelector('#modularHomeEnabled').checked ? 'true' : 'false';
-
-                            ApiClient.updateDisplayPreferences('usersettings', userSettings, ApiClient.getCurrentUserId(), 'emby');
-                        });
-
+                        e.preventDefault();
+                        if (!settingsReady || saveButton.disabled) {
+                            return false;
+                        }
+                        saveButton.disabled = true;
+                        var userId = ApiClient.getCurrentUserId();
+                        var enabled = document.querySelector('#modularHomeEnabled').checked;
                         let data = {
-                            UserId: ApiClient.getCurrentUserId(),
+                            UserId: userId,
                             EnabledSections: []
                         };
 
@@ -148,20 +157,38 @@
                             }
                         });
 
-                        ApiClient.ajax({
-                            url: ApiClient.getUrl('ModularHomeViews/UserSettings'),
-                            type: 'POST',
-                            data: JSON.stringify(data),
-                            contentType: 'application/json'
+                        var savePreference = allowOverride
+                            ? ApiClient.getDisplayPreferences('usersettings', userId, 'emby').then(function (userSettings) {
+                                if (ApiClient.getCurrentUserId() !== userId) {
+                                    throw new Error('User changed during settings save');
+                                }
+                                userSettings.CustomPrefs = userSettings.CustomPrefs || {};
+                                userSettings.CustomPrefs.useModularHome = enabled ? 'true' : 'false';
+                                return ApiClient.updateDisplayPreferences('usersettings', userSettings, userId, 'emby');
+                            })
+                            : Promise.resolve();
+                        savePreference.then(function () {
+                            if (ApiClient.getCurrentUserId() !== userId) {
+                                throw new Error('User changed during settings save');
+                            }
+                            return ApiClient.ajax({
+                                url: ApiClient.getUrl('ModularHomeViews/UserSettings'),
+                                type: 'POST',
+                                data: JSON.stringify(data),
+                                contentType: 'application/json'
+                            });
                         }).then(function () {
                             Dashboard.alert(pageTranslations['AdminSettingsUpdated'] || 'Settings have been updated, reloading page in 2 seconds.');
 
                             setTimeout(function () {
                                 location.reload(true);
                             }, 2000);
-                        })
+                        }).catch(function (error) {
+                            console.error('Failed to save Modular Home settings:', error);
+                            saveButton.disabled = false;
+                            Dashboard.alert('Settings may not have saved completely. Refresh and check before retrying.');
+                        });
 
-                        e.preventDefault();
                         return false;
                     });
             }
