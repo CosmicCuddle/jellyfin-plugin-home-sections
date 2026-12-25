@@ -30,6 +30,7 @@ namespace Jellyfin.Plugin.HomeScreenSections
             });
             serviceCollection.AddSingleton<UserSectionsDataCache>();
             serviceCollection.AddSingleton<PerUserComputedStatsCache>();
+            serviceCollection.AddSingleton<RecentlyAddedCacheService>();
             serviceCollection.AddSingleton<ITranslationManager, TranslationManager>();
             serviceCollection.AddSingleton<IHomeScreenManager, HomeScreenManager>(services =>
             {

@@ -1,4 +1,6 @@
 using Jellyfin.Extensions;
+using Jellyfin.Database.Implementations.Enums;
+using Jellyfin.Plugin.HomeScreenSections.Services;
 using Jellyfin.Plugin.HomeScreenSections.Configuration;
 using Jellyfin.Plugin.HomeScreenSections.Helpers;
 using Jellyfin.Plugin.HomeScreenSections.Library;
@@ -62,6 +64,9 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
             yield return PluginConfigurationHelper.CreateCheckbox("groupEpisodes", "Group Episodes to Seasons/Series",
                 "Do you want to group newly added episodes into seasons/series? (Note: this will make the section slower to load)", 
                 "AdminRecentlyAddedInLibraryGroupEpisodes", false, true);
+            yield return PluginConfigurationHelper.CreateCheckbox("cosmicfinRecentCache", "Experimental Recently Added Cache",
+                "Cache grouped item IDs for 60 seconds for administrator accounts only, when Hide Watched is disabled. Other users use fresh queries.",
+                "CosmicFinRecentlyAddedCache", false, true);
         }
         
         public override QueryResult<BaseItemDto> GetResults(HomeScreenSectionPayload payload, IQueryCollection queryCollection)
@@ -102,12 +107,61 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
                     // If HideWatchedItems is enabled for this section, set isPlayed to false to hide watched items; otherwise, include all.
                     bool? isPlayed = sectionSettings?.HideWatchedItems == true ? false : null;
 
-                    recentlyAddedItems = GetItems(user, dtoOptions, folders, isPlayed, payload, folder);
+                    bool useCache = user != null && user.HasPermission(PermissionKind.IsAdministrator)
+                        && isPlayed == null
+                        && HomeScreenSectionPayload.GetEffectiveBoolConfig(Section ?? string.Empty, "groupEpisodes")
+                        && HomeScreenSectionPayload.GetEffectiveBoolConfig(Section ?? string.Empty, "cosmicfinRecentCache")
+                        && folders.Any(x => Guid.TryParse(x.ItemId, out Guid permittedId) && permittedId == folderId);
+                    if (useCache && user != null)
+                    {
+                        recentlyAddedItems = GetCachedItems(user, folder, dtoOptions, folders, payload);
+                    }
+                    else
+                    {
+                        recentlyAddedItems = GetItems(user, dtoOptions, folders, isPlayed, payload, folder);
+                    }
                 }
             }
             
             return new QueryResult<BaseItemDto>(Array.ConvertAll(recentlyAddedItems.ToArray(),
                 i => m_dtoService.GetBaseItemDto(i, dtoOptions, user)));
+        }
+
+        private BaseItem[] GetCachedItems(User user, Folder folder, DtoOptions dtoOptions,
+            VirtualFolderInfo[] folders, HomeScreenSectionPayload payload)
+        {
+            var cache = m_serviceProvider.GetRequiredService<RecentlyAddedCacheService>().Cache;
+            var key = new RecentlyAddedIdCache.Key(payload.UserId, folder.Id);
+            long generation = cache.Generation;
+
+            if (cache.TryGet(key, out Guid[] ids, out long hitGeneration))
+            {
+                // Never replay DTOs or bypass the current user's scoped query.
+                // A missing/hidden/moved item invalidates the entire cached selection.
+                var validated = folder.GetItems(new InternalItemsQuery(user)
+                {
+                    ItemIds = ids,
+                    ParentId = folder.Id,
+                    Recursive = true,
+                    IsMissing = false,
+                    DtoOptions = dtoOptions,
+                    EnableTotalRecordCount = false
+                }).Items.Where(x => x.IsVisibleStandalone(user)).DistinctBy(x => x.Id)
+                    .ToDictionary(x => x.Id);
+
+                if (validated.Count == ids.Length && ids.All(validated.ContainsKey)
+                    && cache.Generation == hitGeneration)
+                {
+                    return ids.Select(id => validated[id]).ToArray();
+                }
+
+                cache.Remove(key);
+                generation = cache.Generation;
+            }
+
+            BaseItem[] items = GetItems(user, dtoOptions, folders, null, payload, folder).ToArray();
+            cache.Store(key, generation, items.Select(x => x.Id).ToArray());
+            return items;
         }
 
         protected override IEnumerable<IHomeScreenSection> CreateInstancesInternal(Guid? userId)

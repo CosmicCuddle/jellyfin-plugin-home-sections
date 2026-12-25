@@ -1,4 +1,6 @@
 ﻿using System.Reflection;
+using Jellyfin.Plugin.HomeScreenSections.Services;
+using Microsoft.Extensions.DependencyInjection;
 using System.Runtime.Loader;
 using Jellyfin.Plugin.HomeScreenSections.Configuration;
 using Jellyfin.Plugin.HomeScreenSections.Library;
@@ -98,6 +100,7 @@ namespace Jellyfin.Plugin.HomeScreenSections
             }
 
             base.UpdateConfiguration(configuration);
+            ServiceProvider.GetService<RecentlyAddedCacheService>()?.Cache.Invalidate();
         }
 
         /// <summary>
