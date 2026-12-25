@@ -392,9 +392,21 @@
     function isUserUsingHomeScreenSections(pluginMeta, _userSettings) {
         try {
             if (pluginMeta && pluginMeta.AllowUserOverride === true) {
-                var data = _userSettings && _userSettings.getData && _userSettings.getData();
-                if (data && data.CustomPrefs && data.CustomPrefs.useModularHome !== undefined) {
-                    return data.CustomPrefs.useModularHome === "true";
+                var preference;
+                // Older clients expose the display-preferences object through getData().
+                if (_userSettings && typeof _userSettings.getData === "function") {
+                    var data = _userSettings.getData();
+                    preference = data && data.CustomPrefs && data.CustomPrefs.useModularHome;
+                }
+                // Newer clients expose the current user's custom preferences via get().
+                if (preference == null && _userSettings && typeof _userSettings.get === "function") {
+                    preference = _userSettings.get("useModularHome");
+                }
+                if (preference === "true" || preference === true) {
+                    return true;
+                }
+                if (preference === "false" || preference === false) {
+                    return false;
                 }
             }
             return !!(pluginMeta && pluginMeta.Enabled);
