@@ -107,7 +107,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
                     // If HideWatchedItems is enabled for this section, set isPlayed to false to hide watched items; otherwise, include all.
                     bool? isPlayed = sectionSettings?.HideWatchedItems == true ? false : null;
 
-                    bool useCache = user != null && user.HasPermission(PermissionKind.IsAdministrator)
+                    bool useCache = user != null && user.Permissions.Any(p => p.Kind == PermissionKind.IsAdministrator && p.Value)
                         && isPlayed == null
                         && HomeScreenSectionPayload.GetEffectiveBoolConfig(Section ?? string.Empty, "groupEpisodes")
                         && HomeScreenSectionPayload.GetEffectiveBoolConfig(Section ?? string.Empty, "cosmicfinRecentCache")
