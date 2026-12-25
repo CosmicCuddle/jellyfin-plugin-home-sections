@@ -21,7 +21,7 @@ jobs:
       - name: Run synthetic regression checks
         run: node tests/cosmicfin-regression.mjs
       - name: Compile plugin against Jellyfin 12.4.0
-        run: dotnet build src/Jellyfin.Plugin.HomeScreenSections/Jellyfin.Plugin.HomeScreenSections.csproj --configuration Release -p:JellyfinVersion=12.4.0 -p:Version=3.0.4.1
+        run: dotnet build src/Jellyfin.Plugin.HomeScreenSections/Jellyfin.Plugin.HomeScreenSections.csproj --configuration Release -p:JellyfinVersion=12.4.0 -p:Version=3.0.4.2
       - name: Prepare staging-only artifact
         run: |
           set -euo pipefail
@@ -31,12 +31,12 @@ jobs:
           mkdir -p staging-package
           cp "$plugin/bin/Release/net10.0/Jellyfin.Plugin.HomeScreenSections.dll" staging-package/
           cp LICENSE docs/COSMICFIN-STAGING.md staging-package/
-          printf 'Source commit: %s\nTarget: Jellyfin 12.4.0\nDevelopment assembly: 3.0.4.1\n' "$GITHUB_SHA" > staging-package/BUILD-INFO.txt
+          printf 'Source commit: %s\nTarget: Jellyfin 12.4.0\nDevelopment assembly: 3.0.4.2\n' "$GITHUB_SHA" > staging-package/BUILD-INFO.txt
           git archive --format=tar.gz --prefix=cosmicfin-home-sections/ --output=staging-package/corresponding-source.tar.gz "$GITHUB_SHA"
           (cd staging-package && sha256sum Jellyfin.Plugin.HomeScreenSections.dll corresponding-source.tar.gz > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: CosmicFin-HSS-3.0.4.1-dev-STAGING-ONLY
+          name: CosmicFin-HSS-3.0.4.2-dev-STAGING-ONLY
           path: staging-package/
           if-no-files-found: error
           retention-days: 14

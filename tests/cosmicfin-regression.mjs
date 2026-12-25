@@ -162,3 +162,49 @@ let inactiveRowStarted=false;
 await resumeRows([{resume:()=>{inactiveRowStarted=true}}],()=>false,()=>{throw Error('inactive page logged error')});
 assert.equal(inactiveRowStarted,false);
 console.log('PASS: independent row starts, failure isolation, stale row skip, completion tracking.');
+
+// HSS10: model larger reads with unchanged logical checkpoints.
+// This models stable ordered database results, not Jellyfin's actual SQL.
+function runPrefetched(items,missing){
+  const accumulated=[],series=new Set();let normal=0,queries=0;
+  const sorted=a=>a.sort((x,y)=>y.date-x.date).slice(0,16);
+  for(let offset=0,fetchSize=16;;fetchSize=64){
+    const page=items.slice(offset,offset+fetchSize);queries++;
+    for(let start=0;start<page.length;start+=16){
+      for(const i of page.slice(start,start+16)){
+        accumulated.push(i);
+        if(i.type!=='episode')normal++;
+        else if(i.series>=0&&i.season>=0)series.add(i.series);
+      }
+      if(normal+series.size>=16){
+        const collapsed=collapse(accumulated,missing);
+        if(collapsed.length>=16)return{out:sorted(collapsed),queries};
+      }
+    }
+    if(page.length<fetchSize)break;
+    offset+=page.length;
+  }
+  return{out:sorted(collapse(accumulated,missing)),queries};
+}
+for(let j=0;j<300;j++){
+  const items=[],missing=new Set();const n=rand(1200),seriesCount=1+rand(60);
+  for(let i=0;i<n;i++){
+    const seriesId=rand(seriesCount+1)-1,seasonId=rand(8)-1;
+    items.push({id:'prefetch'+i,date:n-i,type:rand(15)===0?'movie':'episode',series:seriesId,season:seasonId});
+    if(rand(13)===0)missing.add('series:'+seriesId);
+    if(rand(9)===0)missing.add('season:'+seriesId+':'+seasonId);
+  }
+  const baseline=run(items,missing,true),prefetched=runPrefetched(items,missing);
+  assert.deepEqual(prefetched.out,baseline.out);
+  assert.ok(prefetched.queries<=baseline.batches);
+}
+for(const n of [0,1,15,16,17,31,32,79,80,81,144,1600]){
+  const items=bulk.slice(0,n);
+  const baseline=run(items,new Set(),true),prefetched=runPrefetched(items,new Set());
+  assert.deepEqual(prefetched.out,baseline.out);
+  assert.ok(prefetched.queries<=baseline.batches);
+}
+const baselineBulk=run(bulk,new Set(),true),prefetchedBulk=runPrefetched(bulk,new Set());
+assert.equal(baselineBulk.batches,101);
+assert.equal(prefetchedBulk.queries,26);
+console.log('PASS: 312 prefetch-model cases, identical grouping output on stable ordered input; 1600 single-series episodes: 101 to 26 queries.');

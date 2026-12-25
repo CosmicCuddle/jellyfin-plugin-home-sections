@@ -1,6 +1,6 @@
 # CosmicFin Home Sections — development test candidate
 
-GPL-3.0 fork of IAmParadox27/jellyfin-plugin-home-sections, based on upstream 3.0.4.0. Assembly 3.0.4.1-cosmicfin-dev.1 targets Jellyfin 12.4.0. Not a catalogue release or production installation package. Retains upstream plugin ID, assembly name and configuration namespace deliberately; never load both copies simultaneously. The archive contains the candidate DLL, licence, corresponding source, build information and hashes, not a full dependency bundle. Confirm dependency compatibility and actual assembly metadata in staging before considering replacement. No automatic deployment.
+GPL-3.0 fork of IAmParadox27/jellyfin-plugin-home-sections, based on upstream 3.0.4.0. Assembly 3.0.4.2-cosmicfin-dev.1 targets Jellyfin 12.4.0. Not a catalogue release or production installation package. Retains upstream plugin ID, assembly name and configuration namespace deliberately; never load both copies simultaneously. The archive contains the candidate DLL, licence, corresponding source, build information and hashes, not a full dependency bundle. Confirm dependency compatibility and actual assembly metadata in staging before considering replacement. No automatic deployment.
 
 ## Test gates
 
@@ -13,3 +13,7 @@ Compare upstream and fork on the same fixture, with grouping off/on, identical e
 Before any approved live installation, confirm installation type and plugin/config paths and perform offline backup while server is stopped; preserve full upstream plugin directory and settings, user preferences and separate plugin settings. Keep upstream 3.0.4.0 rollback package locally. Verify original plugin metadata and catalogue auto-update behavior. Stage and rehearse exact replacement and rollback; do not uninstall the upstream plugin or clear configuration merely to install the fork. Never overwrite or modify watch-history database to test this plugin. Restore original files/config offline and restart if startup, access or performance regressions occur. Live installation needs separate owner approval and environment-specific instructions.
 
 Caching deferred until measured need. No new cache is introduced in this candidate.
+
+## 3.0.4.2 candidate
+
+HSS10 retains an initial 16-item read and prefetches 64 at a time thereafter, evaluating each original 16-item grouping checkpoint. Stable ordered-input models must match prior results. Verify actual Jellyfin query ordering, especially tied DateCreated, concurrent library updates, permissions, and grouped card equivalence. Larger reads may fetch up to 48 extra items when a checkpoint completes early; actual database performance remains unverified. Keep the previous 3.0.4.1 candidate for rollback as well as upstream. No cache is added.

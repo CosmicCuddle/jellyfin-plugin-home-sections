@@ -149,6 +149,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
         {
             const int c_resultLimit = 16;
             const int c_batchSize = 16;
+            const int c_prefetchSize = 64;
             
             // Default behaviour is to get the 16 most recently added items from each library that matches, then order that by date created and take 16.
             // The reason we do this is to ensure that we always get 16 items, even if there is only 1 library that matches our type.
@@ -171,6 +172,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
                     HashSet<Guid> candidateSeries = new HashSet<Guid>();
                     int nonEpisodeCount = 0;
                     bool finishedLibrary = false;
+                    int fetchSize = c_batchSize;
 
                     while (!finishedLibrary)
                     {
@@ -181,7 +183,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
                             DtoOptions = dtoOptions,
                             IsPlayed = isPlayed,
                             OrderBy = new[] { (ItemSortBy.DateCreated, SortOrder.Descending) },
-                            Limit = c_batchSize,
+                            Limit = fetchSize,
                             EnableTotalRecordCount = false,
                             ExcludeItemIds = rawItems.Select(i => i.Id).ToArray(),
                             IsMissing = false,
@@ -189,43 +191,51 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
                             ParentId = folder.Id
                         }).Items;
 
-                        rawItems.AddRange(items);
-
-                        // Each eligible series contributes at most one collapsed item.
-                        // Until this upper bound reaches the result limit, collapsing the
-                        // entire accumulated list cannot satisfy the early-exit condition.
-                        foreach (BaseItem itemInBatch in items)
+                        // Keep the original 16-item collapse checkpoints, even when
+                        // fetching a larger page. A later episode must not change
+                        // the representation of a group after the original exit point.
+                        for (int offset = 0; offset < items.Count; offset += c_batchSize)
                         {
-                            if (itemInBatch is Episode episode)
+                            int batchEnd = Math.Min(offset + c_batchSize, items.Count);
+                            for (int index = offset; index < batchEnd; index++)
                             {
-                                if (episode.SeriesId != Guid.Empty && episode.SeasonId != Guid.Empty)
+                                BaseItem itemInBatch = items[index];
+                                rawItems.Add(itemInBatch);
+                                if (itemInBatch is Episode episode)
                                 {
-                                    candidateSeries.Add(episode.SeriesId);
+                                    if (episode.SeriesId != Guid.Empty && episode.SeasonId != Guid.Empty)
+                                    {
+                                        candidateSeries.Add(episode.SeriesId);
+                                    }
+                                }
+                                else
+                                {
+                                    nonEpisodeCount++;
                                 }
                             }
-                            else
+
+                            if (candidateSeries.Count + nonEpisodeCount >= c_resultLimit)
                             {
-                                nonEpisodeCount++;
+                                List<RecentItem> collapsed = CollapseEpisodes(rawItems, user, dtoOptions);
+                                if (collapsed.Count >= c_resultLimit)
+                                {
+                                    return collapsed
+                                        .OrderByDescending(y => y.SortDate)
+                                        .Take(c_resultLimit)
+                                        .Select(y => y.Item)
+                                        .ToArray();
+                                }
                             }
                         }
 
-                        if (candidateSeries.Count + nonEpisodeCount >= c_resultLimit)
-                        {
-                            List<RecentItem> collapsed = CollapseEpisodes(rawItems, user, dtoOptions);
-                            if (collapsed.Count >= c_resultLimit)
-                            {
-                                return collapsed
-                                    .OrderByDescending(y => y.SortDate)
-                                    .Take(c_resultLimit)
-                                    .Select(y => y.Item)
-                                    .ToArray();
-                            }
-                        }
-
-                        if (items.Count < c_batchSize)
+                        if (items.Count < fetchSize)
                         {
                             finishedLibrary = true;
                         }
+
+                        // Ordinary libraries still need only the original first query.
+                        // Dense episode additions can now use fewer round trips.
+                        fetchSize = c_prefetchSize;
                     }
 
                     return CollapseEpisodes(rawItems, user, dtoOptions)
