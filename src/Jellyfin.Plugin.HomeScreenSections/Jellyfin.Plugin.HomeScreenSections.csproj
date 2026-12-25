@@ -96,10 +96,10 @@
         </ItemGroup>
         <WriteCodeFragment
                 Language="C#"
-                OutputFile="$(IntermediateOutputPath)AssemblyMetadata.g.cs"
+                OutputFile="$(IntermediateOutputPath)GitBranchMetadata.g.cs"
                 AssemblyAttributes="@(AssemblyAttribute)" />
         <ItemGroup>
-            <Compile Include="$(IntermediateOutputPath)AssemblyMetadata.g.cs" />
+            <Compile Include="$(IntermediateOutputPath)GitBranchMetadata.g.cs" />
         </ItemGroup>
     </Target>
     <Target Name="GenerateAssemblyMetadata_JellyfinVersion" BeforeTargets="BeforeCompile">
@@ -110,10 +110,10 @@
         </ItemGroup>
         <WriteCodeFragment
                 Language="C#"
-                OutputFile="$(IntermediateOutputPath)AssemblyMetadata.g.cs"
+                OutputFile="$(IntermediateOutputPath)JellyfinVersionMetadata.g.cs"
                 AssemblyAttributes="@(AssemblyAttribute)" />
         <ItemGroup>
-            <Compile Include="$(IntermediateOutputPath)AssemblyMetadata.g.cs" />
+            <Compile Include="$(IntermediateOutputPath)JellyfinVersionMetadata.g.cs" />
         </ItemGroup>
     </Target>
     
