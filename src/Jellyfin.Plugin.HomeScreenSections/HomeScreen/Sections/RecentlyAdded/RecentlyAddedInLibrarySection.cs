@@ -152,7 +152,10 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
             
             // Default behaviour is to get the 16 most recently added items from each library that matches, then order that by date created and take 16.
             // The reason we do this is to ensure that we always get 16 items, even if there is only 1 library that matches our type.
-            return folders.SelectMany(x =>
+            // An explicit library override selects the same folder on every iteration.
+            // Preserve the empty permitted-folder guard, but query the override only once.
+            var queryFolders = folderOverride is not null ? folders.Take(1) : folders;
+            return queryFolders.SelectMany(x =>
             {
                 BaseItem item = folderOverride ?? m_libraryManager.GetParentItem(Guid.Parse(x.ItemId), user?.Id);
 
