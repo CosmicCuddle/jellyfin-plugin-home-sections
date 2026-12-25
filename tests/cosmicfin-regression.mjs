@@ -133,3 +133,32 @@ await assert.rejects(single(()=>{throw Error('sync failure')},()=>true),/sync fa
 await assert.rejects(single(()=>Promise.reject(Error('async failure')),()=>true),/async failure/);
 assert.equal(await single(()=>42,()=>true),42);
 console.log('PASS: request queue caps concurrency at four, preserves FIFO start order, rejects stale queued/in-flight results, and recovers after failures.');
+
+// Exercise the actual row-resume helper.
+const resumeStart=load.indexOf('    function resumeHomeSections(');
+const resumeEnd=load.indexOf('    function uuidv4(',resumeStart);
+assert.ok(resumeStart>=0&&resumeEnd>resumeStart);
+const resumeRows=vm.runInNewContext(load.slice(resumeStart,resumeEnd)+'\nresumeHomeSections;');
+let releaseSlowRow;
+let fastRowFinished=false;
+let pageFinished=false;
+let rowErrors=0;
+const rowCompletion=resumeRows([
+  {resume:options=>{assert.equal(options.refresh,true);return new Promise(resolve=>{releaseSlowRow=resolve})}},
+  {resume:()=>{fastRowFinished=true;return Promise.resolve()}},
+  {resume:()=>{throw Error('sync row error')}},
+  {resume:()=>Promise.reject(Error('async row error'))},
+  {resume:()=>Promise.reject(Object.assign(Error('stale'),{name:'AbortError'}))},
+  {}
+],()=>true,()=>rowErrors++).then(()=>{pageFinished=true});
+await tick();
+assert.equal(fastRowFinished,true);
+assert.equal(pageFinished,false);
+assert.equal(rowErrors,2);
+releaseSlowRow();
+await rowCompletion;
+assert.equal(pageFinished,true);
+let inactiveRowStarted=false;
+await resumeRows([{resume:()=>{inactiveRowStarted=true}}],()=>false,()=>{throw Error('inactive page logged error')});
+assert.equal(inactiveRowStarted,false);
+console.log('PASS: independent row starts, failure isolation, stale row skip, completion tracking.');

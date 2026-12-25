@@ -468,6 +468,21 @@
         }
     }
 
+    // Retain the native completion promise, while isolating individual row failures.
+    function resumeHomeSections(containers, isCurrent, reportError) {
+        return Promise.all(Array.from(containers).map(function (container) {
+            return Promise.resolve().then(function () {
+                if (isCurrent() && typeof container.resume === "function") {
+                    return container.resume({ refresh: true });
+                }
+            }).catch(function (error) {
+                if (isCurrent() && (!error || error.name !== "AbortError")) {
+                    reportError();
+                }
+            });
+        }));
+    }
+
     function uuidv4() {
         return "10000000-1000-4000-8000-100000000000".replace(/[018]/g, c =>
             (+c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> +c / 4).toString(16)
@@ -486,6 +501,13 @@
         if (page !== null) {
             window.HssPageMeta.Page = page;
         } else {
+            var previousMeta = window.HssPageMeta;
+            if (previousMeta && previousMeta.ScrollHandler) {
+                window.removeEventListener('scroll', previousMeta.ScrollHandler);
+            }
+            if (previousMeta && previousMeta.ScrollFixerHandle) {
+                clearInterval(previousMeta.ScrollFixerHandle);
+            }
             window.HssPageMeta = {
                 UsePagination: hssMeta.PaginationEnabled,
                 Page: 1,
@@ -505,59 +527,58 @@
                 userSettings: userSettings
             };
 
+            var scrollMeta = window.HssPageMeta;
+            var scrollOwner = apiClient.getCurrentUserId();
+            var scrollServer = apiClient.serverId();
+            function scrollIsCurrent() {
+                return window.HssPageMeta === scrollMeta && isHomePage() &&
+                    apiClient.getCurrentUserId() === scrollOwner && apiClient.serverId() === scrollServer;
+            }
+
             function hssScrollHandler() {
+                if (!scrollIsCurrent() || !scrollMeta.UsePagination) {
+                    return;
+                }
                 var scrollPosition = window.scrollY + window.innerHeight;
-                var windowHeight = getDocHeight();
-
-                if (window.HssPageMeta.Finished !== true && window.HssPageMeta.IsLoading !== true && scrollPosition > windowHeight - window.HssPageMeta.ScrollThreshold && window.HssPageMeta.LastScrollHeight < window.scrollY) {
-                    window.HssPageMeta.IsLoading = true;
-
-                    document.querySelector('#hssLoadingIndicator').style.display = 'block';
-
-                    // Do the calculation after the scroller is turned on
-                    windowHeight = getDocHeight();
-                    window.scroll(0, windowHeight - (window.innerHeight + window.HssPageMeta.ScrollThreshold));
-
-                    window.HssPageMeta.LastScrollHeight = window.scrollY;
-                    window.HssPageMeta.LastWindowHeight = windowHeight;
-
-                    window.HssPageMeta.ScrollFixerHandle = setInterval(function () {
-                        window.scroll(0, window.HssPageMeta.LastScrollHeight);
-
-                        if (getDocHeight() > window.HssPageMeta.LastWindowHeight) {
-                            clearInterval(window.HssPageMeta.ScrollFixerHandle);
-                            window.HssPageMeta.ScrollFixerHandle = undefined;
+                var D = document;
+                var windowHeight = Math.max(
+                    D.body.scrollHeight, D.documentElement.scrollHeight,
+                    D.body.offsetHeight, D.documentElement.offsetHeight,
+                    D.body.clientHeight, D.documentElement.clientHeight
+                );
+                if (scrollMeta.Finished !== true && scrollMeta.IsLoading !== true &&
+                    scrollPosition > windowHeight - scrollMeta.ScrollThreshold &&
+                    scrollMeta.LastScrollHeight < window.scrollY) {
+                    var indicator = elem.querySelector('#hssLoadingIndicator');
+                    if (!indicator) {
+                        return;
+                    }
+                    scrollMeta.IsLoading = true;
+                    scrollMeta.LastScrollHeight = window.scrollY;
+                    indicator.style.display = 'block';
+                    // Never force the scroll position in a repeating timer.
+                    Promise.resolve().then(function () {
+                        if (scrollIsCurrent()) {
+                            return _this.loadSections(elem, apiClient, user, userSettings, scrollMeta.Page + 1);
                         }
-                    }, 1);
-
-                    _this.loadSections(window.HssPageCache.elem, window.HssPageCache.apiClient, window.HssPageCache.user, window.HssPageCache.userSettings, window.HssPageMeta.Page + 1).then(function () {
-                        document.querySelector('#hssLoadingIndicator').style.display = 'none';
-
-                        window.HssPageMeta.IsLoading = false;
-
-                        if (window.HssPageMeta.ScrollFixerHandle) {
-                            clearInterval(window.HssPageMeta.ScrollFixerHandle);
+                    }).catch(function () {
+                        if (scrollIsCurrent()) {
+                            scrollMeta.Finished = true;
+                            console.warn("Home sections pagination stopped; refresh Home to retry.");
+                        }
+                    }).finally(function () {
+                        if (window.HssPageMeta === scrollMeta) {
+                            indicator.style.display = 'none';
+                            scrollMeta.IsLoading = false;
                         }
                     });
                 }
+            }
 
-                function getDocHeight() {
-                    var D = document;
-                    return Math.max(
-                        D.body.scrollHeight, D.documentElement.scrollHeight,
-                        D.body.offsetHeight, D.documentElement.offsetHeight,
-                        D.body.clientHeight, D.documentElement.clientHeight
-                    );
-                }
+            if (scrollMeta.UsePagination) {
+                scrollMeta.ScrollHandler = hssScrollHandler;
+                window.addEventListener('scroll', hssScrollHandler, { passive: true });
             }
-            
-            if (window.HssPageMeta.ScrollHandler !== null) {
-                window.removeEventListener('scroll', window.HssPageMeta.ScrollHandler);
-            }
-            
-            window.HssPageMeta.ScrollHandler = hssScrollHandler;
-            
-            window.addEventListener('scroll', hssScrollHandler);
         }
         
         var getSectionsData = {
@@ -574,8 +595,18 @@
         }
 
         var getSectionsUrl = apiClient.getUrl("HomeScreen/Sections", getSectionsData);
+        var loadingMeta = window.HssPageMeta;
+        var loadingOwner = apiClient.getCurrentUserId();
+        var loadingServer = apiClient.serverId();
+        function loadingIsCurrent() {
+            return window.HssPageMeta === loadingMeta && isHomePage() &&
+                apiClient.getCurrentUserId() === loadingOwner && apiClient.serverId() === loadingServer;
+        }
 
         return apiClient.getJSON(getSectionsUrl).then(function (response) {
+            if (!loadingIsCurrent()) {
+                return;
+            }
             if (response.TotalRecordCount === 0 && window.HssPageMeta.Page > 1) {
                 window.HssPageMeta.Finished = true;
                 // Just a do nothing function
@@ -692,12 +723,13 @@
                                         for (var44_7 = 0; var44_7 < var44_.Items.length; var44_7++) sectionInfo = var44_.Items[var44_7], options.sectionIndex = var44_7, var44_4.push(loadHomeSection(elem, apiClient, 0, userSettings, sectionInfo, options))
                                 }
                                 return var44_.TotalRecordCount > 0 ? [2, Promise.all(var44_4).then((function () {
-                                    var var134_2, var134_3, var134_4;
-                                    return var134_2 = {
-                                        refresh: !0
-                                    }, var134_3 = elem.querySelectorAll('[data-page="' + window.HssPageMeta.Page + '"] .itemsContainer'), var134_4 = [], Array.prototype.forEach.call(var134_3, (function (param139_) {
-                                        param139_.resume && var134_4.push(param139_.resume(var134_2))
-                                    })), Promise.all(var134_4)
+                                    if (!loadingIsCurrent()) {
+                                        return;
+                                    }
+                                    var containers = elem.querySelectorAll('[data-page="' + loadingMeta.Page + '"] .itemsContainer');
+                                    return resumeHomeSections(containers, loadingIsCurrent, function () {
+                                        console.warn("A Home section failed to load; other sections will continue.");
+                                    })
                                 }))] : (var44_9 = (null === (var44_11 = user.Policy) || void 0 === var44_11 ? void 0 : var44_11.IsAdministrator) ? s.Ay.translate("NoCreatedLibraries", '<br><a id="button-createLibrary" class="button-link">', "</a>") : s.Ay.translate("AskAdminToCreateLibrary"), var44_3 += '<div class="centerMessage padded-left padded-right">', var44_3 += "<h2>" + s.Ay.translate("MessageNothingHere") + "</h2>", var44_3 += "<p>" + var44_9 + "</p>", var44_3 += "</div>", elem.innerHTML = var44_3, (var44_10 = elem.querySelector("#button-createLibrary")) && var44_10.addEventListener("click", (function () {
                                     l.default.navigate("dashboard/libraries")
                                 })), [2])
@@ -730,6 +762,12 @@
                 }))
             }(elem, apiClient, user, userSettings);
         }, function (error) {
+            if (!loadingIsCurrent()) {
+                return;
+            }
+            if (page !== null) {
+                throw error;
+            }
             console.error("Error fetching sections with HSS, defaulting back to Jellyfin:", error);
             return _this.originalLoadSections(elem, apiClient, user, userSettings);
         });
