@@ -1,0 +1,125 @@
+name: CosmicFin catalogue release
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full reviewed source commit SHA
+        required: true
+        type: string
+      version:
+        description: Four-part assembly version, e.g. 3.0.4.4
+        required: true
+        type: string
+      changelog:
+        description: Release notes
+        required: true
+        type: string
+      publish:
+        description: Publish to the live catalogue only after owner testing and approval
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: cosmicfin-catalogue
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.repository == 'CosmicCuddle/jellyfin-plugin-home-sections' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      SOURCE_SHA: ${{ inputs.source_sha }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate approved source and version
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          grep -F "AssemblyVersion(\"$VERSION\")" src/Jellyfin.Plugin.HomeScreenSections/Properties/AssemblyInfo.cs
+          grep -F 'b8298e01-2697-407a-b44d-aa8dc795e850' src/Jellyfin.Plugin.HomeScreenSections/HomeScreenSectionsPlugin.cs
+      - name: Test and compile
+        run: |
+          node tests/cosmicfin-regression.mjs
+          dotnet run --project tests/CacheTests/CacheTests.csproj --configuration Release
+          dotnet build src/Jellyfin.Plugin.HomeScreenSections/Jellyfin.Plugin.HomeScreenSections.csproj --configuration Release -p:JellyfinVersion=12.4.0 -p:Version="$VERSION"
+      - name: Verify DLL and package
+        run: |
+          set -euo pipefail
+          plugin=src/Jellyfin.Plugin.HomeScreenSections
+          dll="$PWD/$plugin/bin/Release/net10.0/Jellyfin.Plugin.HomeScreenSections.dll"
+          test -s "$dll"
+          grep -q '12.4.0' "$plugin/obj/Release/net10.0/JellyfinVersionMetadata.g.cs"
+          dotnet new console -o /tmp/verify-assembly --no-restore
+          printf '%s\n' 'using System.Reflection;' 'Console.WriteLine(AssemblyName.GetAssemblyName(args[0]).Version);' > /tmp/verify-assembly/Program.cs
+          actual="$(dotnet run --project /tmp/verify-assembly -- "$dll" | tail -n1)"
+          test "$actual" = "$VERSION"
+          mkdir -p package
+          zip -j package/Release-12.4.0.zip "$dll" src/logo.png LICENSE
+          git archive --format=tar.gz --prefix=cosmicfin-home-sections/ --output=package/corresponding-source.tar.gz "$SOURCE_SHA"
+          (cd package && sha256sum Release-12.4.0.zip corresponding-source.tar.gz > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CosmicFin-catalogue-candidate-${{ inputs.version }}
+          path: package/
+          if-no-files-found: error
+  publish:
+    needs: prepare
+    if: inputs.publish == true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+      SOURCE_SHA: ${{ inputs.source_sha }}
+      NOTES: ${{ inputs.changelog }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/download-artifact@v4
+        with:
+          name: CosmicFin-catalogue-candidate-${{ inputs.version }}
+          path: package
+      - name: Validate catalogue update and release package
+        run: |
+          set -euo pipefail
+          (cd package && sha256sum -c SHA256SUMS.txt)
+          python3 - <<'PY'
+          import json, os, hashlib, datetime, pathlib
+          path = pathlib.Path("manifest.json")
+          data = json.loads(path.read_text())
+          version = os.environ["VERSION"]
+          guid = "b8298e01-2697-407a-b44d-aa8dc795e850"
+          if not data:
+              data = [{"guid": guid, "name": "Home Screen Sections", "overview": "CosmicFin fork of Home Screen Sections", "description": "CosmicFin home screen improvements. Based on IAmParadox27 Home Screen Sections (GPL-3.0). Replaces the upstream plugin; do not install both.", "owner": "CosmicCuddle", "category": "General", "imageUrl": "https://raw.githubusercontent.com/CosmicCuddle/jellyfin-plugin-home-sections/main/src/logo.png", "versions": []}]
+          assert len(data) == 1 and data[0]["guid"] == guid
+          versions = data[0]["versions"]
+          assert all(tuple(map(int, version.split("."))) > tuple(map(int, v["version"].split("."))) for v in versions), "Version must be strictly newer"
+          archive = pathlib.Path("package/Release-12.4.0.zip")
+          versions.insert(0, {"version": version, "changelog": os.environ["NOTES"], "targetAbi": "12.4.0.0", "sourceUrl": f"https://github.com/CosmicCuddle/jellyfin-plugin-home-sections/releases/download/cosmicfin-v{version}/Release-12.4.0.zip", "checksum": hashlib.md5(archive.read_bytes()).hexdigest().upper(), "timestamp": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "dependencies": ["5e87cc92-571a-4d8d-8d98-d2d4147f9f90"]})
+          path.write_text(json.dumps(data, indent=2) + "\n")
+          PY
+      - name: Publish approved release then catalogue
+        run: |
+          set -euo pipefail
+          tag="cosmicfin-v$VERSION"
+          gh release create "$tag" package/Release-12.4.0.zip package/corresponding-source.tar.gz package/SHA256SUMS.txt --target "$SOURCE_SHA" --title "CosmicFin Home Sections $VERSION" --notes "$NOTES" --draft
+          gh release edit "$tag" --draft=false
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add manifest.json
+          git commit -m "Publish CosmicFin Home Sections $VERSION to catalogue"
+          git push origin HEAD:main
