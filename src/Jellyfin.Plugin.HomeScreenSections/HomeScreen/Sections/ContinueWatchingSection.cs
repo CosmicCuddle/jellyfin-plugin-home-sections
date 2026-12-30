@@ -2,6 +2,7 @@ using Jellyfin.Data;
 using Jellyfin.Plugin.HomeScreenSections.Configuration;
 using Jellyfin.Plugin.HomeScreenSections.Library;
 using Jellyfin.Plugin.HomeScreenSections.Model.Dto;
+using Jellyfin.Plugin.HomeScreenSections.Services;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
@@ -97,7 +98,8 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
             {
                 OrderBy = new[] { (ItemSortBy.DatePlayed, SortOrder.Descending) },
                 IsResumable = true,
-                Limit = 12,
+                // Bound over-fetch so repeated resumes from one show do not consume the whole row.
+                Limit = 72,
                 Recursive = true,
                 DtoOptions = dtoOptions,
                 MediaTypes = new MediaType[]
@@ -112,10 +114,9 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
 
             IReadOnlyList<BaseItemDto>? returnItems = m_dtoService.GetBaseItemDtos(itemsResult.Items, dtoOptions, user);
 
-            return new QueryResult<BaseItemDto>(
-                null,
-                itemsResult.TotalRecordCount,
-                returnItems);
+            var unique = PlaybackContinuity.Unique(returnItems, x => x.Id,
+                x => x.Type == BaseItemKind.Episode ? x.SeriesId : null, 12);
+            return new QueryResult<BaseItemDto>(unique);
         }
 
         /// <inheritdoc/>
