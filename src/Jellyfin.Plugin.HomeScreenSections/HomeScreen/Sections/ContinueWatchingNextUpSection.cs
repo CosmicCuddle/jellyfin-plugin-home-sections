@@ -1,6 +1,7 @@
 ﻿using Jellyfin.Plugin.HomeScreenSections.Configuration;
 using Jellyfin.Plugin.HomeScreenSections.Library;
 using Jellyfin.Plugin.HomeScreenSections.Model.Dto;
+using Jellyfin.Plugin.HomeScreenSections.Services;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
@@ -53,27 +54,20 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
             
             IReadOnlyList<BaseItemDto>? nuResults = m_nextUpSection?.GetResults(payload, new QueryCollection(nuQuery)).Items;
             
-            List<BaseItemDto> returnItems = new List<BaseItemDto>();
-
-            if (cwResults != null)
-            {
-                returnItems.AddRange(cwResults);
-            }
-
-            if (nuResults != null)
-            {
-                returnItems.AddRange(nuResults.Where(x => returnItems.All(y => y.Id != x.Id)));
-            }
-
-            // If HideWatchedItems is enabled for this section, filter out watched items
+            // Keep the original watched-item setting, but apply it before selecting representatives.
             var config = HomeScreenSectionsPlugin.Instance?.Configuration;
             var sectionSettings = config?.SectionSettings.FirstOrDefault(x => x.SectionId == Section);
-            if (sectionSettings?.HideWatchedItems == true)
-            {
-                returnItems = returnItems.Where(x => x.UserData?.Played != true).ToList();
-            }
+            var resumes = (cwResults ?? Array.Empty<BaseItemDto>()).Where(x =>
+                sectionSettings?.HideWatchedItems != true || x.UserData?.Played != true).ToList();
+            var next = (nuResults ?? Array.Empty<BaseItemDto>()).Where(x =>
+                sectionSettings?.HideWatchedItems != true || x.UserData?.Played != true).ToList();
 
-            Dictionary<Guid, DateTime> seriesLastPlayed = BuildSeriesLastPlayedLookup(returnItems, payload.UserId);
+            // Existing lookup also supplies a verified completion date when a resume
+            // and a different Next Up episode compete for the same show.
+            Dictionary<Guid, DateTime> seriesLastPlayed = BuildSeriesLastPlayedLookup(next, payload.UserId);
+            var returnItems = PlaybackContinuity.Combine(resumes, next, x => x.Id,
+                x => x.Type == BaseItemKind.Episode ? x.SeriesId : null,
+                x => x.UserData?.LastPlayedDate, seriesLastPlayed);
             List<BaseItemDto> sortedItems = returnItems
                 .OrderByDescending(x => GetSortDate(x, seriesLastPlayed))
                 .ToList();
@@ -87,11 +81,10 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
             User? user = m_userManager.GetUserById(userId);
             if (user == null) return lookup;
 
-            // Collect all unique series IDs that need lookup
+            // Collect distinct Next Up series; at most 24 scoped lookups.
             List<Guid> seriesIds = items
-                .Where(x => x.Type == BaseItemKind.Episode && 
-                           x.SeriesId != null && 
-                           x.UserData?.LastPlayedDate == null)
+                .Where(x => x.Type == BaseItemKind.Episode &&
+                           x.SeriesId != null && x.SeriesId != Guid.Empty)
                 .Select(x => x.SeriesId!.Value)
                 .Distinct()
                 .ToList();
