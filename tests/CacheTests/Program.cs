@@ -50,6 +50,36 @@ Parallel.For(0, 100, index => {
 });
 Check(cache.Count <= 2, "concurrent bounded writes");
 
+// Exercise the actual selection helper with synthetic identities.
+var a = Guid.NewGuid();
+var b = Guid.NewGuid();
+var t = DateTime.UtcNow;
+var latest = new ResumeCandidate(Guid.NewGuid(), a, t);
+var older = new ResumeCandidate(Guid.NewGuid(), a, t.AddDays(-1));
+var unrelated = new ResumeCandidate(Guid.NewGuid(), b, t.AddDays(-2));
+var movie = new ResumeCandidate(Guid.NewGuid(), null, t);
+var unknown1 = new ResumeCandidate(Guid.NewGuid(), Guid.Empty, t);
+var unknown2 = new ResumeCandidate(Guid.NewGuid(), Guid.Empty, t);
+var nextEpisode = new ResumeCandidate(Guid.NewGuid(), a, null);
+List<ResumeCandidate> Unique(IEnumerable<ResumeCandidate> items, int limit = 12) =>
+    PlaybackContinuity.Unique(items, x => x.Id, x => x.Series, limit);
+List<ResumeCandidate> Combine(IEnumerable<ResumeCandidate> resumes, IEnumerable<ResumeCandidate> next, DateTime? completed = null) =>
+    PlaybackContinuity.Combine(resumes, next, x => x.Id, x => x.Series, x => x.Played,
+        completed.HasValue ? new Dictionary<Guid, DateTime>{{a,completed.Value}} : new Dictionary<Guid, DateTime>());
+Check(Unique(new[]{latest, older, unrelated, movie}).SequenceEqual(new[]{latest,unrelated,movie}), "one newest resume per series, unrelated and movie preserved");
+Check(Unique(new[]{latest,older,unrelated}, 2).SequenceEqual(new[]{latest,unrelated}), "deduplicate before limiting");
+Check(Unique(new[]{unknown1,unknown2,unknown1}).SequenceEqual(new[]{unknown1,unknown2}), "missing series identity never groups unrelated items");
+Check(Unique(Array.Empty<ResumeCandidate>()).Count == 0, "empty inputs");
+Check(Combine(new[]{latest,older},new[]{nextEpisode,unrelated}).SequenceEqual(new[]{latest,unrelated}), "resume wins without completion evidence");
+Check(Combine(new[]{latest},new[]{nextEpisode},t.AddDays(1)).SequenceEqual(new[]{nextEpisode}), "later completion advances to native Next Up");
+Check(Combine(new[]{latest},new[]{nextEpisode},t).SequenceEqual(new[]{latest}), "tie keeps resume");
+Check(Combine(new[]{latest},new[]{latest},t.AddDays(1)).SequenceEqual(new[]{latest}), "same episode never loses resume");
+Check(Combine(new[]{latest},Array.Empty<ResumeCandidate>(),t.AddDays(1)).SequenceEqual(new[]{latest}), "no next candidate retains progress");
+Check(Combine(new[]{movie},new[]{movie,unrelated}).SequenceEqual(new[]{movie,unrelated}), "exact item deduplication preserves movies");
+Check(Combine(new[]{latest with { Played = null }},new[]{nextEpisode},t.AddDays(1)).Single().Id == latest.Id, "missing playback timestamp fails safe");
+
+sealed record ResumeCandidate(Guid Id, Guid? Series, DateTime? Played);
+
 sealed class TestClock : TimeProvider
 {
     private DateTimeOffset now = DateTimeOffset.UnixEpoch;
