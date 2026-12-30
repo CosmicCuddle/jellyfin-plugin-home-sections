@@ -43,10 +43,15 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
             m_dataCache.PageHashExpiry.TryUpdate(pageHash, DateTime.UtcNow.AddHours(1), m_dataCache.PageHashExpiry[pageHash]); // TODO: In a future update we should make this configurable.
             
             // Check if the userSectionsData has the data we're after
-            int[] orderedKeys = userSectionsData.OrderedSections.Keys.OrderBy(x => x).ToArray();
+            // Only paginate the completed prefix. A faster later group must not
+            // move ahead of an earlier group that is still being generated.
+            int[] pendingKeys = userSectionsData.SectionsInProgress.Keys.ToArray();
+            int[] orderedKeys = userSectionsData.OrderedSections.Keys
+                .Where(x => pendingKeys.Length == 0 || x < pendingKeys.Min())
+                .OrderBy(x => x).ToArray();
 
             List<(IHomeScreenSection Section, int ConfiguredOrder)> sectionsToReturn = new List<(IHomeScreenSection, int)>();
-            bool isComplete = true;
+            bool isComplete = pendingKeys.Length == 0;
             for (int i = 0; i < orderedKeys.Length; i++)
             {
                 int key = orderedKeys[i];
@@ -99,10 +104,33 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
             // Kick off the task to remove the expired "temp" user caches to avoid a memory leak.
             Task.Run(() => ClearExpiredUserCaches(userId));
 
-            // If the sections have been requested with a page hash that wasn't generated for this user, generate a new one.
-            if (pageHash.HasValue && !DoesPageBelongToUser(pageHash.Value, userId))
+            // The web client generates one page hash per Home session.
+            // Claim it on page one; later pages must reuse the same shuffled snapshot.
+            // Never adopt a hash already belonging to another user.
+            if (pageHash.HasValue)
             {
-                pageHash = GeneratePageHash(userId);
+                Guid requestedHash = pageHash.Value;
+                if (requestedHash == Guid.Empty)
+                {
+                    return null;
+                }
+
+                if (page == 1)
+                {
+                    if (m_dataCache.PageHashOwnerIds.GetOrAdd(requestedHash, userId) != userId)
+                    {
+                        return null;
+                    }
+                    m_dataCache.PageHashExpiry.TryAdd(requestedHash, DateTime.UtcNow.AddHours(1));
+                }
+                else if (!DoesPageBelongToUser(requestedHash, userId)
+                    || !m_dataCache.PageHashExpiry.TryGetValue(requestedHash, out DateTime expiry)
+                    || expiry <= DateTime.UtcNow
+                    || !m_dataCache.Cache.ContainsKey(requestedHash))
+                {
+                    // Do not mix an expired or missing snapshot with a new one.
+                    return null;
+                }
             }
             
             if (pageHash == null)
@@ -133,10 +161,11 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
             }
             spinWait.Reset();
 
-            // If there's no data at all then we wait until its started.
-            while (!m_dataCache.Cache[pageHash.Value].SectionsInProgress.Any() && !m_dataCache.Cache[pageHash.Value].OrderedSections.Any())
+            // Published snapshots have already initialized their pending groups.
+            // An empty configured Home is valid and must not wait forever.
+            if (!m_dataCache.Cache[pageHash.Value].SectionsInProgress.Any() && !m_dataCache.Cache[pageHash.Value].OrderedSections.Any())
             {
-                spinWait.SpinOnce();
+                return new List<HomeScreenSectionInfo>();
             }
             
             // We always wait from the start, if we hit a page that's already cached then we'll just return immediately.
@@ -197,8 +226,6 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
                     MaxOrderIndex = groupedOrderedSections.Select(g => g.Key).DefaultIfEmpty(0).Max()
                 };
                 
-                m_dataCache.Cache.TryAdd(pageHash.Value, userSectionsData);
-
                 foreach (int orderIndex in groupedOrderedSections.Select(x => x.Key).OrderBy(x => x))
                 {
                     userSectionsData.SectionsInProgress.TryAdd(orderIndex, true);
@@ -218,6 +245,12 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
                             End = currentIndex - 1
                         });
                     }
+                }
+                // Publish only after the pending groups and gaps are initialized.
+                // A concurrent initializer must not build a second snapshot.
+                if (!m_dataCache.Cache.TryAdd(pageHash.Value, userSectionsData))
+                {
+                    return;
                 }
             }
             
