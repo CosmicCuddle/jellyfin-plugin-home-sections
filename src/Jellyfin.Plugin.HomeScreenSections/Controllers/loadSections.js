@@ -116,6 +116,31 @@
         };
     }
 
+    // Both the standalone and combined playback rows must use the current
+    // user's native Next Up preferences. Older clients may lack these getters.
+    function applyNextUpPreferences(queryParams, section, settings, now) {
+        if (section !== 'NextUp' && section !== 'ContinueWatchingNextUp') return;
+        try {
+            if (settings && typeof settings.maxDaysForNextUp === 'function') {
+                var raw = settings.maxDaysForNextUp();
+                var days = Number(raw);
+                if (raw != null && raw !== '' && Number.isFinite(days) && days >= 0) {
+                    var cutoff = new Date(now.getTime());
+                    cutoff.setDate(cutoff.getDate() - days);
+                    if (Number.isFinite(cutoff.getTime())) queryParams.NextUpDateCutoff = cutoff.toISOString();
+                }
+            }
+        } catch (e) { /* use server fallback */ }
+        try {
+            if (settings && typeof settings.enableRewatchingInNextUp === 'function') {
+                var value = settings.enableRewatchingInNextUp();
+                if (value === true || value === false || value === 'true' || value === 'false') {
+                    queryParams.EnableRewatching = value === true || value === 'true';
+                }
+            }
+        } catch (e) { /* use server fallback */ }
+    }
+
     function getHomeScreenSectionFetchFn(serverId, sectionInfo, serverConnections, _userSettings) {
         var pageMeta = window.HssPageMeta;
         var ownerId = apiClient.getCurrentUserId();
@@ -133,12 +158,7 @@
                     Language: localStorage.getItem(ownerId + '-language')
                 };
 
-                if (sectionInfo.Section === 'NextUp') {
-                    var cutoffDate = new Date();
-                    cutoffDate.setDate(cutoffDate.getDate() - _userSettings.maxDaysForNextUp());
-                    queryParams.NextUpDateCutoff = cutoffDate.toISOString();
-                    queryParams.EnableRewatching = _userSettings.enableRewatchingInNextUp();
-                }
+                applyNextUpPreferences(queryParams, sectionInfo.Section, _userSettings, new Date());
 
                 var getUrl = apiClient.getUrl("HomeScreen/Section/" + sectionInfo.Section, queryParams);
                 return apiClient.getJSON(getUrl);
