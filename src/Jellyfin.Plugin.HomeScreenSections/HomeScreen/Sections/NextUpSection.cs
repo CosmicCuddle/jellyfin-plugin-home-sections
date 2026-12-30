@@ -1,6 +1,7 @@
 using Jellyfin.Plugin.HomeScreenSections.Configuration;
 using Jellyfin.Plugin.HomeScreenSections.Library;
 using Jellyfin.Plugin.HomeScreenSections.Model.Dto;
+using Jellyfin.Plugin.HomeScreenSections.Services;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
@@ -120,10 +121,9 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
 
             IReadOnlyList<BaseItemDto> returnItems = m_dtoService.GetBaseItemDtos(result.Items, options, user);
 
-            return new QueryResult<BaseItemDto>(
-                null,
-                result.TotalRecordCount,
-                returnItems);
+            var unique = PlaybackContinuity.Unique(returnItems, x => x.Id,
+                x => x.Type == BaseItemKind.Episode ? x.SeriesId : null, 24);
+            return new QueryResult<BaseItemDto>(unique);
         }
 
         /// <inheritdoc/>
