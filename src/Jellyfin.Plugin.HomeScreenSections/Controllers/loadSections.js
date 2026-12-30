@@ -332,6 +332,24 @@
         return html;
     }
     
+    // Deduplicate only library-specific Recently Added rows, not other section types
+    // or different libraries with the same display title.
+    function uniqueRecentlyAddedLibraries(items, seen) {
+        return items.filter(function (item) {
+            if (!item || item.Section !== "RecentlyAddedInLibrary" ||
+                typeof item.AdditionalData !== "string" ||
+                !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(item.AdditionalData)) {
+                return true;
+            }
+            var id = item.AdditionalData.toLowerCase();
+            if (seen.has(id)) {
+                return false;
+            }
+            seen.add(id);
+            return true;
+        });
+    }
+
     function getSectionClass(sectionInfo) {
         if (sectionInfo.Limit > 1) {
             return sectionInfo.Section + "-" + sectionInfo.AdditionalData.replace(' ', '-').replace('.', '-').replace("'", '');
@@ -516,6 +534,7 @@
                 ScrollThreshold: 10,
                 PageHash: uuidv4(),
                 ScrollHandler: null,
+                SeenRecentlyAddedLibraries: new Set(),
                 SectionRequestQueue: createSectionRequestQueue(4)
             };
             
@@ -692,15 +711,19 @@
                             case 0:
                                 return [4, (apiClient, getSectionsData, getSectionsUrl, response)];
                             case 1:
+                                if (!loadingIsCurrent()) {
+                                    return [2];
+                                }
                                 if (var44_ = param120_.sent(), options = {
                                     enableOverflow: !0
                                 }, var44_3 = "", var44_4 = [], void 0 !== var44_.Items) {
+                                    var44_ = Object.assign({}, var44_, { Items: uniqueRecentlyAddedLibraries(var44_.Items, loadingMeta.SeenRecentlyAddedLibraries) });
                                     var existingContainer = document.querySelector('.homeSectionsContainer');
                                     var existingSections = 0;
                                     if (existingContainer !== null) {
                                         existingSections = existingContainer.children.length;
                                     }
-                                    for (var44_5 = 0; var44_5 < var44_.TotalRecordCount; var44_5++) var44_6 = getSectionClass(var44_.Items[var44_5]), var44_.Items[var44_5].Limit > 1, var44_3 += '<div data-page="' + window.HssPageMeta.Page + '" style="order:' + (var44_.Items[var44_5].OrderIndex + (1000 * (window.HssPageMeta.Page - 1))) + ';" class="verticalSection ' + escapeHtml(var44_6) + ' section' + (existingSections + var44_5) + '"></div>';
+                                    for (var44_5 = 0; var44_5 < var44_.Items.length; var44_5++) var44_6 = getSectionClass(var44_.Items[var44_5]), var44_.Items[var44_5].Limit > 1, var44_3 += '<div data-page="' + window.HssPageMeta.Page + '" style="order:' + (var44_.Items[var44_5].OrderIndex + (1000 * (window.HssPageMeta.Page - 1))) + ';" class="verticalSection ' + escapeHtml(var44_6) + ' section' + (existingSections + var44_5) + '"></div>';
                                     
                                     if (window.HssPageMeta.Page !== 1) {
                                         var tempContainer = document.createElement("div");
