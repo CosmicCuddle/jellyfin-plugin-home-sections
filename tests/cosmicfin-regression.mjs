@@ -208,3 +208,20 @@ const baselineBulk=run(bulk,new Set(),true),prefetchedBulk=runPrefetched(bulk,ne
 assert.equal(baselineBulk.batches,101);
 assert.equal(prefetchedBulk.queries,26);
 console.log('PASS: 312 prefetch-model cases, identical grouping output on stable ordered input; 1600 single-series episodes: 101 to 26 queries.');
+
+// HSS duplicate row protection: exercise the actual extracted client helper.
+const uniqueStart=load.indexOf('    function uniqueRecentlyAddedLibraries(');
+const uniqueEnd=load.indexOf('    function getSectionClass(',uniqueStart);
+assert.ok(uniqueStart>=0&&uniqueEnd>uniqueStart);
+const uniqueLibraries=vm.runInNewContext(load.slice(uniqueStart,uniqueEnd)+'\nuniqueRecentlyAddedLibraries;');
+const libA='abcdef00-0000-0000-0000-000000000001', libB='abcdef00-0000-0000-0000-000000000002';
+const rowA={Section:'RecentlyAddedInLibrary',AdditionalData:libA,DisplayText:'Same name'};
+const rowB={Section:'RecentlyAddedInLibrary',AdditionalData:libB,DisplayText:'Same name'};
+const other={Section:'Other',AdditionalData:libA};
+const unknown={Section:'RecentlyAddedInLibrary',AdditionalData:null};
+const seen=new Set();
+assert.deepEqual(uniqueLibraries([rowA,rowA,rowB,other,unknown],seen),[rowA,rowB,other,unknown]);
+assert.deepEqual(uniqueLibraries([{...rowA,AdditionalData:libA.toUpperCase()},rowB,other,unknown],seen),[other,unknown]);
+assert.deepEqual(uniqueLibraries([rowA,rowB],new Set()),[rowA,rowB]);
+assert.deepEqual(uniqueLibraries([],seen),[]);
+console.log('PASS: Recently Added library identity deduplication across batches, distinct libraries, unknown identity, unrelated sections, and new sessions.');
