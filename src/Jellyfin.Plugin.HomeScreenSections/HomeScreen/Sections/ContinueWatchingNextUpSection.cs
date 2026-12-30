@@ -14,7 +14,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
     public class ContinueWatchingNextUpSection : IHomeScreenSection
     {
         public string? Section => "ContinueWatchingNextUp";
-        public string? DisplayText { get; set; } = "Continue Watching / Next Up";
+        public string? DisplayText { get; set; } = "On Deck";
         public int? Limit => 1;
         public string? Route => null;
         public string? AdditionalData { get; set; } = null;
@@ -43,13 +43,16 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
         {
             IReadOnlyList<BaseItemDto>? cwResults = m_continueWatchingSection?.GetResults(payload, queryCollection).Items;
             
-            // Apply default Next Up settings, halves performance impact
-            // Unfortunately we can't get the user's actual Next Up settings, as they're stored in local storage on the client
+            // Modern web clients pass the user's actual Next Up preferences.
+            // Keep the previous combined-row defaults when they are absent or invalid.
+            var rewatch = queryCollection["EnableRewatching"].FirstOrDefault();
+            var cutoff = queryCollection["NextUpDateCutoff"].FirstOrDefault();
             var nuQuery = new Dictionary<string, Microsoft.Extensions.Primitives.StringValues>
             {
                 ["UserId"] = queryCollection["UserId"],
-                ["EnableRewatching"] = "false",
-                ["NextUpDateCutoff"] = DateTime.UtcNow.AddDays(-365).ToString("O")
+                ["EnableRewatching"] = bool.TryParse(rewatch, out bool enabled) && enabled ? "true" : "false",
+                ["NextUpDateCutoff"] = DateTime.TryParse(cutoff, out DateTime parsedCutoff)
+                    ? parsedCutoff.ToString("O") : DateTime.UtcNow.AddDays(-365).ToString("O")
             };
             
             IReadOnlyList<BaseItemDto>? nuResults = m_nextUpSection?.GetResults(payload, new QueryCollection(nuQuery)).Items;
@@ -64,7 +67,11 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
 
             // Existing lookup also supplies a verified completion date when a resume
             // and a different Next Up episode compete for the same show.
-            Dictionary<Guid, DateTime> seriesLastPlayed = BuildSeriesLastPlayedLookup(next, payload.UserId);
+            var resumedSeries = resumes.Where(x => x.Type == BaseItemKind.Episode && x.SeriesId.HasValue)
+                .Select(x => x.SeriesId!.Value).ToHashSet();
+            var lookupCandidates = next.Where(x => x.UserData?.LastPlayedDate == null ||
+                (x.SeriesId.HasValue && resumedSeries.Contains(x.SeriesId.Value))).ToList();
+            Dictionary<Guid, DateTime> seriesLastPlayed = BuildSeriesLastPlayedLookup(lookupCandidates, payload.UserId);
             var returnItems = PlaybackContinuity.Combine(resumes, next, x => x.Id,
                 x => x.Type == BaseItemKind.Episode ? x.SeriesId : null,
                 x => x.UserData?.LastPlayedDate, seriesLastPlayed);
@@ -120,7 +127,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
 
         // Uses native LastPlayedDate if available,
         // otherwise checks series LastPlayedDate,
-        // then falls back to DateCreated (but I don't think this should happen)
+        // and otherwise keeps undated items after real playback activity.
         private DateTime GetSortDate(BaseItemDto item, Dictionary<Guid, DateTime> seriesLastPlayed)
         {
             if (item.UserData?.LastPlayedDate != null)
@@ -129,7 +136,9 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
             if (item.SeriesId != null && seriesLastPlayed.TryGetValue(item.SeriesId.Value, out DateTime seriesDate))
                 return seriesDate;
 
-            return item.DateCreated ?? DateTime.MinValue;
+            // A library scan or file replacement is not a playback event.
+            // Stable native order is retained for items without activity evidence.
+            return DateTime.MinValue;
         }
 
         public IEnumerable<IHomeScreenSection> CreateInstances(Guid? userId, int instanceCount)
