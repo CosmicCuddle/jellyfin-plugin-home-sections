@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/Jellyfin.Plugin.HomeScreenSections/Services/RecentlyAddedIdCache.cs" Link="RecentlyAddedIdCache.cs" />
+    <Compile Include="../../src/Jellyfin.Plugin.HomeScreenSections/Services/PlaybackContinuity.cs" Link="PlaybackContinuity.cs" />
   </ItemGroup>
 </Project>
